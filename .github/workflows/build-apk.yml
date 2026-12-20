@@ -1,0 +1,82 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # postinstall downloads the face/pose tracking models into models/
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Install Capacitor (Android wrapper)
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Build web files
+        run: node scripts/build-www.js
+
+      - name: Create Android project
+        run: |
+          npx cap add android
+          node scripts/patch-android.js
+          npx cap sync android
+
+      # Maven Central rate-limits GitHub runners (HTTP 429), so use Google's mirror of it.
+      - name: Use Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def remap = { repo ->
+            if (repo instanceof MavenArtifactRepository) {
+              def u = repo.url.toString()
+              if (u.startsWith('https://repo.maven.apache.org/maven2') || u.startsWith('https://repo1.maven.org/maven2')) {
+                repo.url = MIRROR
+              }
+            }
+          }
+          beforeSettings { s ->
+            s.pluginManagement.repositories.all(remap)
+            s.buildscript.repositories.all(remap)
+          }
+          settingsEvaluated { s -> s.dependencyResolutionManagement.repositories.all(remap) }
+          allprojects {
+            buildscript.repositories.all(remap)
+            repositories.all(remap)
+          }
+          GRADLE
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK (retries on network errors)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon && exit 0
+            echo "Attempt $i failed, retrying in 30s..."
+            sleep 30
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mc-vtuber-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          
