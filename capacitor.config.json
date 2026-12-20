@@ -1,0 +1,12 @@
+{
+  "appId": "com.mcvtuber.app",
+  "appName": "MC VTuber",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "mcvtuber.app"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
